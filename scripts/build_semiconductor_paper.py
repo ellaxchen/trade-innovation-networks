@@ -31,7 +31,7 @@ OUT_DOCX = "../report/semiconductor_full_paper.docx"
 
 TITLE = ("Goods Before Ideas? Trade and Knowledge Leadership in "
          "Semiconductors, 1995–2013")
-BYLINE = ("Working draft · 31 October 2026 · BACI (HS 8541+8542) · "
+BYLINE = ("Working draft · 5 December 2026 · BACI (HS 8541+8542) · "
           "PATSTAT spring-2018 (CPC H01L) · DOCDB family level · "
           "filing-office baseline")
 
