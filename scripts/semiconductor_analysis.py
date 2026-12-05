@@ -34,6 +34,7 @@ Usage:
   python semiconductor_analysis.py --end-year 2017         # robustness
 """
 import argparse
+import os
 
 import pandas as pd
 import numpy as np
@@ -45,20 +46,28 @@ import matplotlib.pyplot as plt
 parser = argparse.ArgumentParser()
 parser.add_argument("--country", choices=["auth", "inventor"], default="auth")
 parser.add_argument("--end-year", type=int, choices=[2013, 2017], default=2013)
+parser.add_argument("--cite-file", type=str, default=None,
+                    help="override the citation edge file")
+parser.add_argument("--suffix", type=str, default=None,
+                    help="override the output suffix")
 args = parser.parse_args()
 
 END = args.end_year
 YEARS = list(range(1995, END + 1))
 ALPHA = 0.85
 NON_COUNTRIES = {"EP", "WO", "DD", "OA", "AP", "GC", "IB", "EM", "BX", "YU", "CS", "SU"}
-SUFFIX = ""
-if args.country == "inventor":
-    SUFFIX += "_inventor"
-if END != 2013:
-    SUFFIX += f"_{END}"
-CITE_FILE = ("../processed/semiconductor_citations_family_by_year.csv"
-             if args.country == "auth"
-             else "../processed/semiconductor_citations_family_by_year_inventor.csv")
+if args.suffix is not None:
+    SUFFIX = args.suffix
+else:
+    SUFFIX = ""
+    if args.country == "inventor":
+        SUFFIX += "_inventor"
+    if END != 2013:
+        SUFFIX += f"_{END}"
+CITE_FILE = args.cite_file or (
+    "../processed/semiconductor_citations_family_by_year.csv"
+    if args.country == "auth"
+    else "../processed/semiconductor_citations_family_by_year_inventor.csv")
 COUNTRY_LABEL = "filing office" if args.country == "auth" else "inventor country"
 
 # Reference categorical palette, slots 1-8 (validated light mode)
@@ -167,18 +176,52 @@ print(f"  Gray rest:   {rest}")
 
 rank_corr = []
 from scipy.stats import spearmanr
+
+gdp = None
+if os.path.exists("../processed/gdp_1995_2013.csv"):
+    gdp = pd.read_csv("../processed/gdp_1995_2013.csv")
+
 for yr in YEARS:
     sub = panel[panel["year"] == yr].dropna(subset=["knowledge_rank", "trade_rank"])
     if len(sub) < 8:
         continue
-    rho_full = spearmanr(sub["knowledge_rank"], sub["trade_rank"]).statistic
+    res_full = spearmanr(sub["knowledge_rank"], sub["trade_rank"])
+    rho_full, p_full = res_full.statistic, res_full.pvalue
     top15 = set(sub.nsmallest(15, "knowledge_rank")["country"]) | \
         set(sub.nsmallest(15, "trade_rank")["country"])
     tier = sub[sub["country"].isin(top15)]
-    rho_top = spearmanr(tier["knowledge_rank"], tier["trade_rank"]).statistic \
-        if len(tier) >= 8 else np.nan
+    if len(tier) >= 8:
+        res_top = spearmanr(tier["knowledge_rank"], tier["trade_rank"])
+        rho_top, p_top = res_top.statistic, res_top.pvalue
+        n_top = len(tier)
+        if n_top > 3:
+            z = np.arctanh(rho_top)
+            se = 1.0 / np.sqrt(n_top - 3)
+            lo, hi = np.tanh([z - 1.96 * se, z + 1.96 * se])
+        else:
+            lo = hi = np.nan
+    else:
+        rho_top = p_top = lo = hi = np.nan
+
+    resid_r = np.nan
+    if gdp is not None:
+        g = sub.merge(gdp[["country", "year", "gdp_usd"]],
+                      on=["country", "year"], how="inner")
+        g = g[(g["cite_pr"] > 0) & (g["trade_export_pr"] > 0) & (g["gdp_usd"] > 0)]
+        if len(g) >= 8:
+            lg = np.log(g["gdp_usd"].values)
+            lk = np.log(g["cite_pr"].values)
+            lt = np.log(g["trade_export_pr"].values)
+            X = np.column_stack([np.ones(len(lg)), lg])
+            rk = lk - X @ np.linalg.lstsq(X, lk, rcond=None)[0]
+            rt = lt - X @ np.linalg.lstsq(X, lt, rcond=None)[0]
+            resid_r = float(np.corrcoef(rk, rt)[0, 1])
+
     rank_corr.append({"year": yr, "spearman_full": rho_full,
-                      "spearman_top15": rho_top,
+                      "p_full": p_full,
+                      "spearman_top15": rho_top, "p_top15": p_top,
+                      "rho_top15_lo": lo, "rho_top15_hi": hi,
+                      "resid_r": resid_r,
                       "n_full": len(sub), "n_top15": len(tier)})
 rc_df = pd.DataFrame(rank_corr)
 rc_df.to_csv(f"../processed/semiconductor_spearman{SUFFIX}.csv", index=False)
@@ -186,7 +229,7 @@ print("\n  Spearman (full sample vs top-15 tier):")
 for _, r in rc_df.iterrows():
     print(f"    {int(r['year'])}: full={r['spearman_full']:+.3f} "
           f"(n={int(r['n_full'])}), top15={r['spearman_top15']:+.3f} "
-          f"(n={int(r['n_top15'])})")
+          f"(n={int(r['n_top15'])}, p={r['p_top15']:.3f})")
 
 # ============================================================
 # Figure 1: bump chart
@@ -246,12 +289,16 @@ for i, (title, sub, col, is_first) in enumerate(panels):
 
 ax = fig.add_subplot(gs[1, :])
 ax.set_facecolor(SURFACE)
+ax.fill_between(rc_df["year"], rc_df["rho_top15_lo"], rc_df["rho_top15_hi"],
+                color=PALETTE[0], alpha=0.12, linewidth=0, zorder=1)
 ax.plot(rc_df["year"], rc_df["spearman_full"], color=GRAY, lw=1.8, zorder=2)
 ax.plot(rc_df["year"], rc_df["spearman_top15"], color=PALETTE[0], lw=2.4, zorder=3)
 ax.scatter(rc_df["year"], rc_df["spearman_top15"], s=16, color=PALETTE[0],
            zorder=4, linewidths=0.8, edgecolors=SURFACE)
+ax.plot(rc_df["year"], rc_df["resid_r"], color=PALETTE[2], lw=1.8,
+        linestyle="--", zorder=3)
 ax.axhline(0, color=BASE, lw=1.0)
-ax.set_ylim(-0.05, 1)
+ax.set_ylim(-0.15, 1)
 ax.set_yticks([0, 0.25, 0.5, 0.75, 1])
 ax.set_xlim(1994.5, END + 4.0)
 ax.set_xticks([y for y in [1995, 1998, 2001, 2004, 2007, 2010, 2013, 2016]
@@ -262,28 +309,23 @@ for s in ["top", "right", "left", "bottom"]:
 ax.grid(axis="y", color=GRID, lw=0.8, zorder=0)
 ax.set_title("Rank agreement — Spearman rho between trade and knowledge ranks, per year",
              fontsize=10, color=INK, pad=6, loc="left")
-last = rc_df.iloc[-1]
-ax.annotate(f"top-15 tier: rho = {last['spearman_top15']:+.2f}",
-            xy=(END, last["spearman_top15"]),
-            xytext=(END + 0.6, last["spearman_top15"] + 0.09),
-            fontsize=8.5, color=PALETTE[0], annotation_clip=False)
-ax.annotate(f"all countries: rho = {last['spearman_full']:+.2f}",
-            xy=(END, last["spearman_full"]),
-            xytext=(END + 0.6, last["spearman_full"] - 0.14),
-            fontsize=8.5, color=GRAY, annotation_clip=False)
 ax.plot([], [], color=GRAY, lw=1.8, label="all countries")
-ax.plot([], [], color=PALETTE[0], lw=2.4, label="top-15 tier (union of both top-15s)")
-ax.legend(frameon=False, fontsize=8, loc="lower left", ncol=1)
+ax.plot([], [], color=PALETTE[0], lw=2.4, label="top-15 tier (95% CI shaded)")
+ax.plot([], [], color=PALETTE[2], lw=1.8, linestyle="--",
+        label="size-adjusted (residual on ln GDP)")
+ax.legend(frameon=False, fontsize=7.6, loc="lower left", ncol=1)
 
 fig.suptitle(f"Who leads in semiconductors? Trade rank vs knowledge rank, "
              f"1995–{END} — {COUNTRY_LABEL} country definition",
              fontsize=12, fontweight="bold", color=INK, x=0.06, ha="left")
 fig.text(0.06, 0.006,
          "Colored: top-8 by combined volume in both networks. Bold = Korea and Taiwan. "
-         "Rank 1 = top; off-panel lines are ranks >15.\n"
+         "Rank 1 = top; off-panel lines are ranks >15. "
+         "N = 32–51 (full) and 17–21 (top-15); the shaded band is the 95% CI.\n"
          "Knowledge = H01L citation PageRank; trade = HS 8541+8542 export PageRank "
-         "(reversed edges).",
-         fontsize=7.6, color=INK2)
+         "(reversed edges); size-adjusted = correlation of residuals after regressing "
+         "each log PageRank on log GDP.",
+         fontsize=7.4, color=INK2)
 fig.savefig(f"../plots/semiconductor_rank_bump{SUFFIX}.png", dpi=200, facecolor=SURFACE)
 print(f"  Saved -> ../plots/semiconductor_rank_bump{SUFFIX}.png")
 plt.close(fig)

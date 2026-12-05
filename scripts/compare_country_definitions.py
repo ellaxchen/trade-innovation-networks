@@ -13,6 +13,7 @@ Outputs:
 
 Usage: python compare_country_definitions.py
 """
+import argparse
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -20,13 +21,21 @@ import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--auth-file",
+                    default="../processed/semiconductor_analysis.csv")
+parser.add_argument("--inv-file",
+                    default="../processed/semiconductor_analysis_inventor.csv")
+parser.add_argument("--suffix", default="")
+args = parser.parse_args()
+
 SURFACE = "#ffffff"; INK = "#0b0b0b"; INK2 = "#52514e"
 GRID = "#e1e0d9"; BASE = "#c3c2b7"
 PALETTE = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300"]
 MAJORS = ["US", "JP", "CN", "KR", "TW", "DE"]
 
-auth = pd.read_csv("../processed/semiconductor_analysis.csv")
-inv = pd.read_csv("../processed/semiconductor_analysis_inventor.csv")
+auth = pd.read_csv(args.auth_file)
+inv = pd.read_csv(args.inv_file)
 
 rows = []
 for yr in sorted(set(auth["year"]) & set(inv["year"])):
@@ -46,7 +55,9 @@ for yr in sorted(set(auth["year"]) & set(inv["year"])):
     })
 
 cmp = pd.DataFrame(rows)
-cmp.to_csv("../processed/semiconductor_country_definition_comparison.csv", index=False)
+cmp.to_csv(
+    f"../processed/semiconductor_country_definition_comparison{args.suffix}.csv",
+    index=False)
 
 print("=== Knowledge-rank agreement between country definitions ===")
 print(cmp.to_string(index=False))
@@ -91,7 +102,8 @@ fig.text(0.02, 0.01,
          "with a known country; coverage is limited by PATSTAT person records.",
          fontsize=7.5, color=INK2)
 fig.tight_layout(rect=[0, 0.03, 1, 0.94])
-fig.savefig("../plots/semiconductor_knowledge_rank_auth_vs_inventor.png",
-            dpi=200, facecolor=SURFACE)
-print("\nSaved -> ../processed/semiconductor_country_definition_comparison.csv")
-print("Saved -> ../plots/semiconductor_knowledge_rank_auth_vs_inventor.png")
+fig.savefig(
+    f"../plots/semiconductor_knowledge_rank_auth_vs_inventor{args.suffix}.png",
+    dpi=200, facecolor=SURFACE)
+print(f"\nSaved -> ../processed/semiconductor_country_definition_comparison{args.suffix}.csv")
+print(f"Saved -> ../plots/semiconductor_knowledge_rank_auth_vs_inventor{args.suffix}.png")

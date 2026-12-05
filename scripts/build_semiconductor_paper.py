@@ -98,6 +98,8 @@ REFS = {
                      "Press; 2016."),
     "sfj2023": ("Southern Finance Journal. Article sfj-2023-004 [full bibliographic "
                 "details to be completed from the journal]."),
+    "macgarvie2006": ("MacGarvie M. Do firms learn from international trade? "
+                      "Rev Econ Stat. 2006;88(1):46–60."),
 }
 
 CITATION_RE = re.compile(r"\[([^\[\]]*@[^\[\]]*)\]")

@@ -1,0 +1,7 @@
+spec,term,coef,se,p,ci_lo,ci_hi
+contemporaneous,ln_imports,0.0633,0.0277,0.0223,0.009,0.1175
+contemporaneous,ln_exports,0.0296,0.0236,0.2087,-0.0166,0.0758
+with_lags,ln_imports,0.0329,0.0171,0.054,-0.0006,0.0663
+with_lags,ln_exports,0.0031,0.0135,0.8184,-0.0233,0.0295
+with_lags,ln_imports_lag,0.049,0.0221,0.0264,0.0057,0.0923
+with_lags,ln_exports_lag,0.0444,0.0208,0.0325,0.0037,0.0851

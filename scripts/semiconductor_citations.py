@@ -148,10 +148,13 @@ del family_lookup
 print("\n[2/3] Processing tls228 edges (citing family = H01L)...")
 auth_counts = defaultdict(int)
 inv_counts = defaultdict(int)
+matched_auth_counts = defaultdict(int)
+matched_inv_counts = defaultdict(int)
 total_rows = 0
 h01l_rows = 0
 auth_valid = 0
 inv_valid = 0
+matched_valid = 0
 
 pf = pq.ParquetFile("../rawdata/tls228.parquet")
 n_batches = 0
@@ -184,7 +187,7 @@ for batch in pf.iter_batches(batch_size=CHUNK_SIZE):
         ["citing_country", "cited_country", "year"]
     ).size().items():
         auth_counts[(c1, c2, yr)] += int(n)
-    del va, ca, cb
+    del va
 
     # --- inventor-country version ---
     ia = sub["docdb_family_id"].map(inv_map)
@@ -200,7 +203,32 @@ for batch in pf.iter_batches(batch_size=CHUNK_SIZE):
         ["citing_country", "cited_country", "year"]
     ).size().items():
         inv_counts[(c1, c2, yr)] += int(n)
-    del vi, ia, ib
+    del vi
+
+    # --- matched subsample: same families, same edges, two mappings.
+    #     Requires both sides to have an inventor country AND a country
+    #     filing office, so the comparison isolates geography from sample.
+    mask_m = mask_i & ca.notna() & cb.notna()
+    matched_valid += mask_m.sum()
+    vm_a = pd.DataFrame({
+        "citing_country": ca[mask_m].values,
+        "cited_country": cb[mask_m].values,
+        "year": citing_yr[mask_m].values.astype(int),
+    })
+    for (c1, c2, yr), n in vm_a.groupby(
+        ["citing_country", "cited_country", "year"]
+    ).size().items():
+        matched_auth_counts[(c1, c2, yr)] += int(n)
+    vm_i = pd.DataFrame({
+        "citing_country": ia[mask_m].values,
+        "cited_country": ib[mask_m].values,
+        "year": citing_yr[mask_m].values.astype(int),
+    })
+    for (c1, c2, yr), n in vm_i.groupby(
+        ["citing_country", "cited_country", "year"]
+    ).size().items():
+        matched_inv_counts[(c1, c2, yr)] += int(n)
+    del vm_a, vm_i, ca, cb, ia, ib
 
     n_batches += 1
     if n_batches % 10 == 0:
@@ -210,6 +238,7 @@ for batch in pf.iter_batches(batch_size=CHUNK_SIZE):
 print(f"\n  Done: {total_rows:,} total family edges, {h01l_rows:,} H01L-citing")
 print(f"  filing-office mapped: {auth_valid:,} ({auth_valid/h01l_rows*100:.1f}%)")
 print(f"  inventor mapped:      {inv_valid:,} ({inv_valid/h01l_rows*100:.1f}%)")
+print(f"  matched sample:       {matched_valid:,} ({matched_valid/h01l_rows*100:.1f}%)")
 
 # ============================================================
 # 3. Save
@@ -234,6 +263,10 @@ def save(counts, path):
 auth_df = save(auth_counts, "../processed/semiconductor_citations_family_by_year.csv")
 inv_df = save(inv_counts,
               "../processed/semiconductor_citations_family_by_year_inventor.csv")
+save(matched_auth_counts,
+     "../processed/semiconductor_citations_family_by_year_matched_auth.csv")
+save(matched_inv_counts,
+     "../processed/semiconductor_citations_family_by_year_matched_inventor.csv")
 
 for label, df in [("filing office", auth_df), ("inventor country", inv_df)]:
     cited = df.groupby("cited_country")["citation_count"].sum().sort_values(ascending=False)
